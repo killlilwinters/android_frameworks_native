@@ -2418,6 +2418,27 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                        }
                        return ftl::yield<status_t>(OK);
                    } else {
+                       // HWC can't dim SDR layers. While the panel is boosted for HDR content, let
+                       // RenderEngine do it. Otherwise keep the nits unset, so that nothing changes
+                       // for SDR-only content.
+                       static constexpr float kMinHdrSdrRatio = 1.02f;
+                       const bool dimSdr =
+                               base::GetBoolProperty("debug.sf.client_sdr_dimming"s, false) &&
+                               brightness.sdrWhitePointNits > 0.f &&
+                               brightness.displayBrightnessNits >
+                                       brightness.sdrWhitePointNits * kMinHdrSdrRatio;
+                       const auto compositionDisplay = display->getCompositionDisplay();
+                       if (dimSdr ||
+                           compositionDisplay->getState().sdrDimmingNeedsClientComposition) {
+                           compositionDisplay->editState().sdrDimmingNeedsClientComposition =
+                                   dimSdr;
+                           compositionDisplay
+                                   ->setDisplayBrightness(dimSdr ? brightness.sdrWhitePointNits
+                                                                 : -1.f,
+                                                          dimSdr ? brightness.displayBrightnessNits
+                                                                 : -1.f);
+                           scheduleComposite(FrameHint::kNone);
+                       }
                        return getHwComposer()
                                .setDisplayBrightness(display->getPhysicalId(),
                                                      brightness.displayBrightness,
@@ -8796,6 +8817,7 @@ status_t SurfaceFlinger::setScreenshotDisplayState(ScreenshotArgs& args) {
         const auto& state = display->getCompositionDisplay()->getState();
         args.displayBrightnessNits = state.displayBrightnessNits;
         args.sdrWhitePointNits = state.sdrWhitePointNits;
+        args.sdrDimmingNeedsClientComposition = state.sdrDimmingNeedsClientComposition;
         args.renderIntent = state.renderIntent;
         args.colorMode = state.colorMode;
         args.debugName.append(", ").append(display->getDisplayName());
@@ -8989,6 +9011,10 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                                         .treat170mAsSrgb = mTreat170mAsSrgb,
                                         .dimInGammaSpaceForEnhancedScreenshots =
                                                 dimInGammaSpaceForEnhancedScreenshots,
+                                        // Dim like the display if the colors have to match it.
+                                        .sdrDimmingNeedsClientComposition =
+                                                args.sdrDimmingNeedsClientComposition &&
+                                                args.preserveDisplayColors,
                                         .isSecure = args.isSecure,
                                         .enableLocalTonemapping = enableLocalTonemapping,
                                         .debugName = args.debugName});
@@ -11030,6 +11056,10 @@ void SurfaceFlinger::updateHdrInfos(
     ftl::SmallMap<int32_t, ftl::Unit, kLayerCapacity> hdrLayersWithSdrDisplays;
     ftl::SmallMap<int32_t, ftl::Unit, kLayerCapacity> hdrLayersWithHdrDisplays;
 
+    // When RenderEngine dims the SDR layers, the nits are only set during an HDR boost. Such a panel
+    // is an HDR display all the time. Otherwise mirroring would turn HDR off and on again.
+    const bool clientSdrDimming = base::GetBoolProperty("debug.sf.client_sdr_dimming"s, false);
+
     mLayerSnapshotBuilder.forEachVisibleSnapshot(
             [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) FTL_FAKE_GUARD(
                     kMainThreadContext) {
@@ -11056,8 +11086,9 @@ void SurfaceFlinger::updateHdrInfos(
                                     // so we can safely assume that a display not supporting
                                     // knowledge of nit values just won't support HDR.
                                     const bool displayIsSdr =
-                                            displayState.displayBrightnessNits == -1 ||
-                                            displayState.sdrWhitePointNits == -1;
+                                            !(clientSdrDimming && display->isPrimary()) &&
+                                            (displayState.displayBrightnessNits == -1 ||
+                                             displayState.sdrWhitePointNits == -1);
 
                                     if (displayIsSdr) {
                                         hdrLayersWithSdrDisplays.emplace_or_replace(

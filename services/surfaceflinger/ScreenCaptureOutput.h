@@ -40,6 +40,7 @@ struct ScreenCaptureOutputArgs {
     bool disableBlur;
     bool treat170mAsSrgb;
     bool dimInGammaSpaceForEnhancedScreenshots;
+    bool sdrDimmingNeedsClientComposition = false;
     bool isSecure = false;
     bool enableLocalTonemapping = false;
     std::string debugName;

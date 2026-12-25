@@ -1547,6 +1547,12 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
     clientCompositionDisplay.targetLuminanceNits = outputState.clientTargetBrightness *
             outputState.displayBrightnessNits * hdrSdrRatioMultiplier;
     clientCompositionDisplay.dimmingStage = outputState.clientTargetDimmingStage;
+    if (outputState.sdrDimmingNeedsClientComposition) {
+        // HWC couldn't ask for a dimming stage. The default dims in linear space, which crushes the
+        // dark tones of SDR layers on a gamma encoded panel.
+        clientCompositionDisplay.dimmingStage =
+                aidl::android::hardware::graphics::composer3::DimmingStage::GAMMA_OETF;
+    }
     clientCompositionDisplay.renderIntent =
             static_cast<aidl::android::hardware::graphics::composer3::RenderIntent>(
                     outputState.renderIntent);

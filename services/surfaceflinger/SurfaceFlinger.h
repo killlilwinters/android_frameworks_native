@@ -1006,6 +1006,9 @@ private:
         // SDR white point of the output composition state
         float sdrWhitePointNits{-1.f};
 
+        // Whether the output dims SDR layers with client composition
+        bool sdrDimmingNeedsClientComposition{false};
+
         // Current active color mode of the output composition state
         ui::ColorMode colorMode{ui::ColorMode::NATIVE};
 

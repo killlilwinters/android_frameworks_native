@@ -1185,7 +1185,21 @@ void OutputLayer::detectDisallowedCompositionTypeChange(Composition from, Compos
 }
 
 bool OutputLayer::isClientCompositionForced(bool isPeekingThrough) const {
-    return getState().forceClientComposition ||
+    // Only layers that have to be dimmed need client composition, so HDR video stays on its
+    // overlay. Leave protected content and buffers that the GPU can't read to HWC, undimmed.
+    // This doesn't use forceClientComposition, because that is only cleared on geometry changes
+    // and HWC has to take over as soon as the HDR boost ends.
+    static constexpr float kDimmingThreshold = 0.98f;
+    const auto* layerFEState = getLayerFE().getCompositionState();
+    const bool leaveToHwc = layerFEState &&
+            (layerFEState->hasProtectedContent ||
+             (layerFEState->buffer &&
+              !(layerFEState->buffer->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE)));
+    const bool dimWithClientComposition =
+            getOutput().getState().sdrDimmingNeedsClientComposition &&
+            getState().dimmingRatio < kDimmingThreshold && !leaveToHwc;
+
+    return getState().forceClientComposition || dimWithClientComposition ||
             (!isPeekingThrough && getLayerFE().hasRoundedCorners());
 }
 

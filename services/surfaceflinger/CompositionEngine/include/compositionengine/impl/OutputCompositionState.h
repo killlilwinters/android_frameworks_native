@@ -139,6 +139,10 @@ struct OutputCompositionState {
     // SDR white point
     float sdrWhitePointNits{-1.f};
 
+    // Set while the panel is boosted for HDR content and HWC has no per-layer brightness support
+    // (HIDL composers), so that SDR layers can only be dimmed by RenderEngine.
+    bool sdrDimmingNeedsClientComposition{false};
+
     // Brightness of the client target, normalized to display brightness
     float clientTargetBrightness{1.f};
 
