@@ -243,6 +243,33 @@ namespace hal = android::hardware::graphics::composer::hal;
 
 namespace {
 
+// Camera HALs can leave a stream's dataspace unset and describe the pixels only in the metadata of
+// each buffer. An unset dataspace is treated as full range sRGB, which HWC then uses for the YUV
+// conversion, so limited range previews turn grey on an overlay. Use the buffer's range if it is
+// limited.
+//
+// This only affects overlays. On the GPU, the driver takes the range from the metadata when it
+// imports the buffer, and keeps it if the metadata changes later.
+//
+// The result stays set on the layer until the dataspace is set again. BLASTBufferQueue does that
+// with every buffer.
+ui::Dataspace getUnsetDataspace(const GraphicBuffer& buffer) {
+    static constexpr auto kLimitedSrgb = static_cast<ui::Dataspace>(
+            HAL_DATASPACE_STANDARD_BT709 | HAL_DATASPACE_TRANSFER_SRGB |
+            HAL_DATASPACE_RANGE_LIMITED);
+    const PixelFormat format = buffer.getPixelFormat();
+    if ((format != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED &&
+         format != HAL_PIXEL_FORMAT_YCBCR_420_888) ||
+        !(buffer.getUsage() & GRALLOC_USAGE_HW_CAMERA_WRITE)) {
+        return ui::Dataspace::UNKNOWN;
+    }
+    ui::Dataspace dataspace = ui::Dataspace::UNKNOWN;
+    if (buffer.getDataspace(&dataspace) != OK) {
+        return ui::Dataspace::UNKNOWN;
+    }
+    return dataspace == kLimitedSrgb ? dataspace : ui::Dataspace::UNKNOWN;
+}
+
 static constexpr int FOUR_K_WIDTH = 3840;
 static constexpr int FOUR_K_HEIGHT = 2160;
 
@@ -5725,6 +5752,11 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                                      layerName.c_str(), transactionState.getId());
             if (resolvedState.externalTexture) {
                 resolvedState.state.bufferData->buffer = resolvedState.externalTexture->getBuffer();
+                if ((resolvedState.state.what & layer_state_t::eDataspaceChanged) &&
+                    resolvedState.state.dataspace == ui::Dataspace::UNKNOWN) {
+                    resolvedState.state.dataspace =
+                            getUnsetDataspace(*resolvedState.state.bufferData->buffer);
+                }
                 if (FlagManager::getInstance().monitor_buffer_fences()) {
                     resolvedState.state.bufferData->buffer->getDependencyMonitor()
                             .addIngress(FenceTime::makeValid(
