@@ -270,6 +270,13 @@ ui::Dataspace getUnsetDataspace(const GraphicBuffer& buffer) {
     return dataspace == kLimitedSrgb ? dataspace : ui::Dataspace::UNKNOWN;
 }
 
+// Whether RenderEngine dims SDR layers during an HDR boost if HWC can't. Read once, because a change
+// would only apply to parts of the state.
+bool isClientSdrDimmingEnabled() {
+    static const bool enabled = base::GetBoolProperty("debug.sf.client_sdr_dimming"s, false);
+    return enabled;
+}
+
 static constexpr int FOUR_K_WIDTH = 3840;
 static constexpr int FOUR_K_HEIGHT = 2160;
 
@@ -2449,8 +2456,7 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                        // RenderEngine do it. Otherwise keep the nits unset, so that nothing changes
                        // for SDR-only content.
                        static constexpr float kMinHdrSdrRatio = 1.02f;
-                       const bool dimSdr =
-                               base::GetBoolProperty("debug.sf.client_sdr_dimming"s, false) &&
+                       const bool dimSdr = isClientSdrDimmingEnabled() &&
                                brightness.sdrWhitePointNits > 0.f &&
                                brightness.displayBrightnessNits >
                                        brightness.sdrWhitePointNits * kMinHdrSdrRatio;
@@ -2464,6 +2470,11 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                                                                  : -1.f,
                                                           dimSdr ? brightness.displayBrightnessNits
                                                                  : -1.f);
+                           const float hdrSdrRatio = dimSdr ? brightness.displayBrightnessNits /
+                                           brightness.sdrWhitePointNits
+                                                            : 1.f;
+                           FTL_FAKE_GUARD(kMainThreadContext,
+                                          display->updateHdrSdrRatioOverlayRatio(hdrSdrRatio));
                            scheduleComposite(FrameHint::kNone);
                        }
                        return getHwComposer()
@@ -11090,7 +11101,7 @@ void SurfaceFlinger::updateHdrInfos(
 
     // When RenderEngine dims the SDR layers, the nits are only set during an HDR boost. Such a panel
     // is an HDR display all the time. Otherwise mirroring would turn HDR off and on again.
-    const bool clientSdrDimming = base::GetBoolProperty("debug.sf.client_sdr_dimming"s, false);
+    const bool clientSdrDimming = isClientSdrDimmingEnabled();
 
     mLayerSnapshotBuilder.forEachVisibleSnapshot(
             [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) FTL_FAKE_GUARD(

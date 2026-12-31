@@ -1189,7 +1189,8 @@ bool OutputLayer::isClientCompositionForced(bool isPeekingThrough) const {
     // overlay. Leave protected content and buffers that the GPU can't read to HWC, undimmed.
     // This doesn't use forceClientComposition, because that is only cleared on geometry changes
     // and HWC has to take over as soon as the HDR boost ends.
-    static constexpr float kDimmingThreshold = 0.98f;
+    // The threshold matches kMinHdrSdrRatio in SurfaceFlinger::setDisplayBrightness().
+    static constexpr float kDimmingThreshold = 1.f / 1.02f;
     const auto* layerFEState = getLayerFE().getCompositionState();
     const bool leaveToHwc = layerFEState &&
             (layerFEState->hasProtectedContent ||
